@@ -44,6 +44,8 @@ Let it snow over the whole page while keeping the content underneath clickable:
 
 Set both dimensions to fill the viewport regardless of the element's aspect ratio. The canvas lives in an open shadow root and is hidden from assistive technology.
 
+To make flakes scroll with a long page, give the element `position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none` inside a positioned wrapper that spans the content. On tall containers, Snow draws a buffered region around the viewport and moves it as you scroll.
+
 ### Without a bundler
 
 Save this as an HTML file and open it in a browser:
@@ -98,7 +100,7 @@ const container = document.querySelector("#snow-container")
 const animation = snow(container, { flakeColor: "white", density: 60 })
 ```
 
-Snow creates a canvas that fills the container's padding box and leaves existing children in place. The container must be positioned and have a drawing area. Snow watches its container's size to match it anytime.
+Snow draws over the container's padding box and leaves existing children in place. The container must be positioned and have a drawing area. Snow watches its container's size to match it anytime.
 
 You may change Snow's settings through the returned snow animation object:
 
@@ -122,7 +124,7 @@ Call `dispose()` when you're done, including before removing the container:
 animation.dispose()
 ```
 
-This stops the animation, stops watching for size and resolution changes, and removes its canvas. Repeated calls and later changes to `paused` do nothing.
+This stops the animation, stops watching for layout changes, and removes the elements Snow created. Repeated calls and later changes to `paused` do nothing.
 
 `snow()` also supports [explicit resource management](https://developer.mozilla.org/docs/Web/JavaScript/Guide/Resource_management). If your environment supports it, you can also use `using` to automatically dispose of the animation at the end of a scope. For example:
 
@@ -137,28 +139,30 @@ This stops the animation, stops watching for size and resolution changes, and re
 
 Pass these as options to `snow()` or set them as properties on the animation or element. Element attributes use kebab-case: `flakeSize` becomes `flake-size`, for example. Properties and attributes stay in sync.
 
-| Setting                   | Default                   | Meaning                                                                                            |
-| ------------------------- | ------------------------- | -------------------------------------------------------------------------------------------------- |
-| `flakeSize`               | `10`                      | Average flake diameter, in CSS pixels.                                                             |
-| `flakeSizeDeviation`      | `2`                       | Standard deviation of flake diameters.                                                             |
-| `flakeSpeed`              | `150`                     | Average flake speed, in CSS pixels per second.                                                     |
-| `flakeSpeedDeviation`     | `10`                      | Standard deviation of flake speeds.                                                                |
-| `flakeDirection`          | `0`                       | Degrees from straight down: 90 is left, 180 is up, and −90 is right.                               |
-| `flakeDirectionDeviation` | `5`                       | Standard deviation of flake directions, in degrees.                                                |
-| `flakeColor`              | `"rgba(255,255,255,0.9)"` | Flake color as a CSS color string.                                                                 |
-| `density`                 | `30`                      | Average number of flakes per 1,000 × 1,000 CSS pixels.                                             |
-| `fillMode`                | `"instant"`               | `"instant"` fills the area at startup and after growth; `"none"` lets flakes enter from the edges. |
-| `showFps`                 | `false`                   | Show the frame rate.                                                                               |
-| `paused`                  | `false`                   | Pause on the current frame.                                                                        |
-| `ignoreReducedMotion`     | `false`                   | Custom element only. Ignore the browser's reduced motion preference.                               |
-| `width`                   | `300`                     | Custom element only. Default width, in CSS pixels. Sets the aspect ratio with `height`.            |
-| `height`                  | `150`                     | Custom element only. Default height, in CSS pixels. Sets the aspect ratio with `width`.            |
+| Setting                   | Default                   | Meaning                                                                                 |
+| ------------------------- | ------------------------- | --------------------------------------------------------------------------------------- |
+| `flakeSize`               | `10`                      | Average flake diameter, in CSS pixels.                                                  |
+| `flakeSizeDeviation`      | `2`                       | Standard deviation of flake diameters.                                                  |
+| `flakeSpeed`              | `150`                     | Average flake speed, in CSS pixels per second.                                          |
+| `flakeSpeedDeviation`     | `10`                      | Standard deviation of flake speeds.                                                     |
+| `flakeDirection`          | `0`                       | Degrees from straight down: 90 is left, 180 is up, and −90 is right.                    |
+| `flakeDirectionDeviation` | `5`                       | Standard deviation of flake directions, in degrees.                                     |
+| `flakeColor`              | `"rgba(255,255,255,0.9)"` | Flake color as a CSS color string.                                                      |
+| `density`                 | `30`                      | Average number of flakes per 1,000 × 1,000 CSS pixels.                                  |
+| `fillMode`                | `"instant"`               | `"instant"` fills newly drawn areas; `"none"` lets flakes enter from the edges.         |
+| `showFps`                 | `false`                   | Show the frame rate.                                                                    |
+| `paused`                  | `false`                   | Freeze flake motion.                                                                    |
+| `ignoreReducedMotion`     | `false`                   | Custom element only. Ignore the browser's reduced motion preference.                    |
+| `width`                   | `300`                     | Custom element only. Default width, in CSS pixels. Sets the aspect ratio with `height`. |
+| `height`                  | `150`                     | Custom element only. Default height, in CSS pixels. Sets the aspect ratio with `width`. |
 
 Size, speed, and direction follow normal distributions: the deviation settings control how much flakes vary.
 
 Size, speed, direction, and color changes affect new flakes, but existing flakes keep their settings until they leave.
 
-`fillMode: "instant"` fills the area at startup and after growth, including while paused. With `"none"`, the scene starts empty and flakes drift in from the edges.
+`fillMode: "instant"` fills newly drawn areas at startup, after growth, and when scrolling a tall container, including while paused. With `"none"`, new areas fill as flakes drift in from the edges during playback.
+
+On tall containers, pausing freezes the flakes in the drawing buffer. As you scroll, flakes in the overlapping area keep their positions. Areas that leave the buffer are drawn according to `fillMode` if you scroll back to them.
 
 ### Attribute values
 

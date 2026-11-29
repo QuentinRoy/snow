@@ -49,6 +49,14 @@ h1 {
   text-shadow: 0 0 var(--halo-blur) var(--halo-color);
 }
 
+.demo-link {
+  text-align: center;
+}
+
+.demo-link a {
+  color: inherit;
+}
+
 snow-fall {
   position: fixed;
   inset: 0;

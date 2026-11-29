@@ -1,0 +1,92 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Snow on a long page</title>
+    <link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+    <script type="module" src="./snow/element/register.js"></script>
+    <style>
+      body {
+        margin: 0;
+        background: #011627;
+        color: #fff9e4;
+        font-family: system-ui, sans-serif;
+      }
+
+      main {
+        position: relative;
+        height: 1000000px;
+        overflow: clip;
+        background: repeating-linear-gradient(to bottom, transparent 0 79px, #294352 79px 80px);
+      }
+
+      nav {
+        position: fixed;
+        z-index: 1;
+        inset: auto 1rem 1rem;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.75rem 1rem;
+        width: fit-content;
+        padding: 0.75rem 1rem;
+        border: 1px solid #516978;
+        border-radius: 0.5rem;
+        background: #011627;
+      }
+
+      a {
+        color: #addef1;
+      }
+
+      header,
+      section {
+        position: absolute;
+        inset-inline: 1.5rem;
+      }
+
+      h1,
+      h2 {
+        font-family: Georgia, serif;
+        font-size: clamp(2rem, 6vw, 4.5rem);
+      }
+
+      #middle {
+        top: 500000px;
+      }
+
+      #bottom {
+        bottom: 8rem;
+      }
+
+      snow-fall {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        pointer-events: none;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header id="top">
+        <h1>One million pixels of snow</h1>
+        <p>Scroll and watch the flakes move with the horizontal lines.</p>
+      </header>
+      <section id="middle">
+        <h2>Halfway down</h2>
+      </section>
+      <section id="bottom">
+        <h2>Bottom of the page</h2>
+      </section>
+      <snow-fall density="100"></snow-fall>
+    </main>
+    <nav aria-label="Jump to a section">
+      <a href="#top">Top</a>
+      <a href="#middle">Halfway</a>
+      <a href="#bottom">Bottom</a>
+      <a href="./">Snow settings</a>
+    </nav>
+  </body>
+</html>

@@ -1,5 +1,5 @@
 import { createArrivals } from "./arrivals.ts"
-import { createCanvas } from "./canvas.ts"
+import { createCanvas, createCanvasWindow } from "./canvas.ts"
 import { defaultSettings } from "./defaults.ts"
 import { SnowFlake } from "./snow-flake.ts"
 
@@ -13,8 +13,8 @@ export type FillMode = "instant" | "none"
 /** Mutable settings for a snow animation. */
 export interface SnowSettings {
   /**
-   * Stop scheduling frames while keeping the current frame visible. Setting it back to `false`
-   * continues from the same flake positions and ignores the time spent paused.
+   * Freeze flake motion. Resuming ignores the time spent paused. On tall containers, scrolling
+   * preserves flakes within the drawing buffer and applies `fillMode` to newly drawn areas.
    */
   paused: boolean
   /** Average flake diameter in CSS pixels. */
@@ -30,7 +30,7 @@ export interface SnowSettings {
   /** Average number of snowflakes per 1,000 by 1,000 CSS-pixel area. */
   density: number
   /**
-   * How to fill empty space at startup and in areas exposed by resizing.
+   * How to fill empty space at startup and in newly rendered areas.
    * "instant" fills it at once; "none" lets flakes drift in from the edges.
    */
   fillMode: FillMode
@@ -49,7 +49,7 @@ export interface SnowSettings {
 export interface SnowAnimation extends SnowSettings {
   /**
    * Stop the animation for good: cancel the scheduled frame, disconnect observation, and remove
-   * the owned canvas. Container styles are left unchanged.
+   * the elements owned by Snow. Container styles are left unchanged.
    * Later calls and `paused` changes do nothing.
    */
   dispose: () => void
@@ -65,6 +65,8 @@ export interface CanvasSize {
 
 /** Resized canvas and the region shared with its previous size. */
 interface ExposedArea extends CanvasSize {
+  top: number
+  overlapTop: number
   overlapWidth: number
   overlapHeight: number
 }
@@ -82,11 +84,10 @@ const numericSettingKeys = [
  * Animate snow at a target visible density, with geometry measured in CSS pixels.
  *
  * @remarks
- * The `"instant"` fill mode seeds the canvas at startup and on growth. Later flakes enter through
- * the edges. Existing flakes keep their settings, so changes take effect as new
- * flakes arrive.
+ * The `"instant"` fill mode seeds newly rendered areas. Later flakes enter through the edges.
+ * Existing flakes keep their settings, so changes take effect as new flakes arrive.
  * Size and position the container with CSS, for example `position: relative`. Snow fills its padding box.
- * Snow owns and removes its canvas.
+ * Snow owns and removes its drawing canvas and measuring element.
  */
 export function snow(host: HTMLElement, options?: Partial<SnowSettings>): SnowAnimation {
   const surface = createCanvas(host)
@@ -102,6 +103,10 @@ export function snow(host: HTMLElement, options?: Partial<SnowSettings>): SnowAn
   let lastFrameTime = performance.now()
   let width = 0
   let height = 0
+  let top = 0
+  let surfaceSize: CanvasSize = { width: 0, height: 0 }
+  let observedMeasurement: HTMLElement | undefined
+  let canvasWindow: ReturnType<typeof createCanvasWindow> | undefined
   const arrivals = createArrivals()
 
   const frameDurations: number[] = []
@@ -110,10 +115,22 @@ export function snow(host: HTMLElement, options?: Partial<SnowSettings>): SnowAn
 
   /** Advance and render one animation frame. */
   const loop = (now: DOMHighResTimeStamp): void => {
+    animationFrameId = null
+
+    validateSettings()
+    const layoutChanged = canvasWindow !== undefined && host.isConnected && updateViewport()
+
+    if (isPaused) {
+      if (layoutChanged) {
+        render()
+      }
+
+      return
+    }
+
     // The frame timestamp can precede the resume time; also avoid large jumps after a delayed frame.
     const deltaTime = Math.min(Math.max(0, (now - lastFrameTime) / 1000), 0.1)
 
-    validateSettings()
     advanceFlakes(deltaTime)
 
     lastFrameTime = now
@@ -133,7 +150,7 @@ export function snow(host: HTMLElement, options?: Partial<SnowSettings>): SnowAn
     for (const snowFlake of snowFlakes) {
       snowFlake.tick(deltaTime)
 
-      if (snowFlake.isInRectangle(width, height)) {
+      if (snowFlake.isInRectangle(width, height, top)) {
         snowFlakes[survivingCount] = snowFlake
         survivingCount += 1
       }
@@ -145,9 +162,10 @@ export function snow(host: HTMLElement, options?: Partial<SnowSettings>): SnowAn
       settings: animation,
       bounds: { width, height },
       onArrival: ({ flake, age }) => {
+        flake.y += top
         flake.tick(age)
 
-        if (flake.isInRectangle(width, height)) {
+        if (flake.isInRectangle(width, height, top)) {
           snowFlakes.push(flake)
         }
       },
@@ -157,7 +175,14 @@ export function snow(host: HTMLElement, options?: Partial<SnowSettings>): SnowAn
   /** Populate newly exposed space with uniformly positioned flakes. */
   const fillExposedArea = (
     count: number,
-    { width: nextWidth, height: nextHeight, overlapWidth, overlapHeight }: ExposedArea,
+    {
+      width: nextWidth,
+      height: nextHeight,
+      top: nextTop,
+      overlapTop,
+      overlapWidth,
+      overlapHeight,
+    }: ExposedArea,
   ): void => {
     for (let i = 0; i < count; i += 1) {
       const snowFlake = new SnowFlake(animation)
@@ -166,18 +191,20 @@ export function snow(host: HTMLElement, options?: Partial<SnowSettings>): SnowAn
       // Include partly visible circles to match the coverage of incoming flakes.
       if (overlapWidth === 0 || overlapHeight === 0) {
         snowFlake.x = Math.random() * (nextWidth + snowFlake.size) - radius
-        snowFlake.y = Math.random() * (nextHeight + snowFlake.size) - radius
+        snowFlake.y = nextTop + Math.random() * (nextHeight + snowFlake.size) - radius
       } else {
-        // Split the exposed region into nonoverlapping strips; weight by area for even coverage.
+        // The right strip spans the new region; the top and bottom strips use the shared width.
         const rightArea = (nextWidth - overlapWidth) * (nextHeight + snowFlake.size)
-        const bottomArea = (overlapWidth + snowFlake.size) * (nextHeight - overlapHeight)
+        const verticalArea = (overlapWidth + snowFlake.size) * (nextHeight - overlapHeight)
 
-        if (Math.random() * (rightArea + bottomArea) < rightArea) {
+        if (Math.random() * (rightArea + verticalArea) < rightArea) {
           snowFlake.x = overlapWidth + radius + Math.random() * (nextWidth - overlapWidth)
-          snowFlake.y = Math.random() * (nextHeight + snowFlake.size) - radius
+          snowFlake.y = nextTop + Math.random() * (nextHeight + snowFlake.size) - radius
         } else {
           snowFlake.x = Math.random() * (overlapWidth + snowFlake.size) - radius
-          snowFlake.y = overlapHeight + radius + Math.random() * (nextHeight - overlapHeight)
+          const offset = Math.random() * (nextHeight - overlapHeight)
+          snowFlake.y =
+            nextTop + offset + (offset < overlapTop - nextTop ? -radius : overlapHeight + radius)
         }
       }
 
@@ -198,17 +225,18 @@ export function snow(host: HTMLElement, options?: Partial<SnowSettings>): SnowAn
   }
 
   /** Keep flakes in the area shared with the previous size, and fill the rest if requested. */
-  const applyLayout = (nextWidth: number, nextHeight: number): void => {
+  const applyLayout = (nextWidth: number, nextHeight: number, nextTop: number): boolean => {
+    const overlapTop = Math.max(top, nextTop)
     const overlapWidth = Math.min(width, nextWidth)
-    const overlapHeight = Math.min(height, nextHeight)
+    const overlapHeight = Math.max(0, Math.min(top + height, nextTop + nextHeight) - overlapTop)
     const count = Math.round((animation.density * nextWidth * nextHeight) / 1_000_000)
 
     if (!Number.isSafeInteger(count)) {
       throw new RangeError("density produces too many snowflakes")
     }
 
-    if (nextWidth === width && nextHeight === height) {
-      return
+    if (nextWidth === width && nextHeight === height && nextTop === top) {
+      return false
     }
 
     const overlapCount = Math.round((animation.density * overlapWidth * overlapHeight) / 1_000_000)
@@ -218,7 +246,11 @@ export function snow(host: HTMLElement, options?: Partial<SnowSettings>): SnowAn
     let survivingCount = 0
 
     for (const snowFlake of snowFlakes) {
-      if (nextWidth > 0 && nextHeight > 0 && snowFlake.isInRectangle(overlapWidth, overlapHeight)) {
+      if (
+        overlapWidth > 0 &&
+        overlapHeight > 0 &&
+        snowFlake.isInRectangle(overlapWidth, overlapHeight, overlapTop)
+      ) {
         snowFlakes[survivingCount] = snowFlake
         survivingCount += 1
       }
@@ -229,12 +261,51 @@ export function snow(host: HTMLElement, options?: Partial<SnowSettings>): SnowAn
     fillExposedArea(exposedCount, {
       width: nextWidth,
       height: nextHeight,
+      top: nextTop,
+      overlapTop,
       overlapWidth,
       overlapHeight,
     })
 
     width = nextWidth
     height = nextHeight
+    top = nextTop
+
+    return true
+  }
+
+  const updateViewport = (resized = false): boolean => {
+    const { width: cssWidth, height: cssHeight } = surfaceSize
+
+    if (canvasWindow === undefined) {
+      return applyLayout(cssWidth, cssHeight, 0)
+    }
+
+    const area = canvasWindow.area(cssHeight)
+
+    if (!resized && cssWidth === width && area.height === height && area.top === top) {
+      return false
+    }
+
+    const changed = applyLayout(cssWidth, area.height, area.top)
+
+    if (changed || resized) {
+      canvasWindow.update(cssWidth, area.height, area.top)
+    }
+
+    return changed
+  }
+
+  const onViewportChange = (): void => {
+    if (
+      isPaused &&
+      !isDisposed &&
+      canvasWindow !== undefined &&
+      host.isConnected &&
+      animationFrameId === null
+    ) {
+      animationFrameId = requestAnimationFrame(loop)
+    }
   }
 
   /**
@@ -243,9 +314,27 @@ export function snow(host: HTMLElement, options?: Partial<SnowSettings>): SnowAn
    */
   const resize = (box?: Pick<DOMRectReadOnly, "width" | "height">): void => {
     validateSettings()
-    const { width: cssWidth, height: cssHeight } = surface.resize(box)
-    applyLayout(cssWidth, cssHeight)
+    const { width: cssWidth, height: cssHeight, windowed } = surface.resize(box)
+    surfaceSize = { width: cssWidth, height: windowed && !host.isConnected ? 0 : cssHeight }
+
+    if (windowed && host.isConnected) {
+      canvasWindow ??= createCanvasWindow(host, surface.measurement, canvas, onViewportChange)
+    } else {
+      canvasWindow?.remove()
+      canvasWindow = undefined
+    }
+
+    updateViewport(true)
     render()
+
+    if (observedMeasurement !== surface.measurement) {
+      if (observedMeasurement !== undefined) {
+        resizeObserver.unobserve(observedMeasurement)
+      }
+
+      observedMeasurement = surface.measurement
+      resizeObserver.observe(observedMeasurement)
+    }
   }
 
   /** Draw the current scene without advancing time. */
@@ -277,7 +366,7 @@ export function snow(host: HTMLElement, options?: Partial<SnowSettings>): SnowAn
 
       // Separate fills preserve overlap opacity and drawing order, including mixed colors.
       context.beginPath()
-      context.arc(snowFlake.x, snowFlake.y, snowFlake.size / 2, 0, 2 * Math.PI)
+      context.arc(snowFlake.x, snowFlake.y - top, snowFlake.size / 2, 0, 2 * Math.PI)
       context.fill()
     }
 
@@ -290,7 +379,7 @@ export function snow(host: HTMLElement, options?: Partial<SnowSettings>): SnowAn
       context.font = "20px sans-serif"
       context.fillStyle = "red"
       const fps = averageFrameDuration > 0 ? Math.round(1 / averageFrameDuration) : 0
-      context.fillText(`${fps} FPS`, 10, 30)
+      context.fillText(`${fps} FPS`, 10, 30 - top)
     }
 
     context.restore()
@@ -301,7 +390,7 @@ export function snow(host: HTMLElement, options?: Partial<SnowSettings>): SnowAn
 
   const startFrames = (): void => {
     lastFrameTime = performance.now()
-    animationFrameId = requestAnimationFrame(loop)
+    animationFrameId ??= requestAnimationFrame(loop)
   }
 
   const stopFrames = (): void => {
@@ -333,12 +422,19 @@ export function snow(host: HTMLElement, options?: Partial<SnowSettings>): SnowAn
 
   const resizeObserver = new ResizeObserver((entries) => {
     // A container off the page reports an empty size, which would drop every flake.
-    if (isDisposed || !host.isConnected) {
+    if (isDisposed) {
+      return
+    }
+
+    if (!host.isConnected) {
+      canvasWindow?.remove()
+      canvasWindow = undefined
+
       return
     }
 
     for (const { contentRect, target } of entries) {
-      if (target === canvas) {
+      if (target === surface.measurement) {
         resize(contentRect)
       }
     }
@@ -355,6 +451,7 @@ export function snow(host: HTMLElement, options?: Partial<SnowSettings>): SnowAn
     stopFrames()
 
     context.clearRect(0, 0, canvas.width, canvas.height)
+    canvasWindow?.remove()
     surface.remove()
   }
 
@@ -373,6 +470,7 @@ export function snow(host: HTMLElement, options?: Partial<SnowSettings>): SnowAn
 
       if (value) {
         stopFrames()
+        onViewportChange()
       } else {
         startFrames()
       }
@@ -386,7 +484,6 @@ export function snow(host: HTMLElement, options?: Partial<SnowSettings>): SnowAn
   try {
     host.append(canvas)
     resize()
-    resizeObserver.observe(canvas)
     watchPixelRatio()
 
     if (!isPaused) {
