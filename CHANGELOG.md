@@ -1,5 +1,11 @@
 # @quentinroy/snow
 
+## 1.0.1
+
+### Patch Changes
+
+- [#20](https://github.com/QuentinRoy/snow/pull/20) [`7fcf1d7`](https://github.com/QuentinRoy/snow/commit/7fcf1d7b215d97543098e12398d24fd41dae2e3a) - A full-page canvas used to grow with the document and animate flakes far offscreen. Snow now draws and animates flakes around the viewport, and the flakes still move with the page as you scroll.
+
 ## 1.0.0
 
 ### Major Changes
