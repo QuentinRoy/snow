@@ -34,15 +34,15 @@ export class SnowFlake {
     this.y += this.velocityY * deltaTime
   }
 
-  /** Whether the flake's bounding box overlaps the rectangle starting at (0, 0). */
-  isInRectangle(width: number, height: number): boolean {
+  /** Whether the flake's bounding box overlaps a rectangle starting at x = 0. */
+  isInRectangle(width: number, height: number, top = 0): boolean {
     const radius = this.size / 2
 
     return (
       this.x >= -radius &&
       this.x <= width + radius &&
-      this.y >= -radius &&
-      this.y <= height + radius
+      this.y >= top - radius &&
+      this.y <= top + height + radius
     )
   }
 }

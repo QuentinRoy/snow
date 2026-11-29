@@ -1212,6 +1212,134 @@ test("keeps content-driven wrapper layout and styles unchanged", async () => {
   expect(container.firstElementChild).toBe(content)
 })
 
+test.each([1, 2])("scrolls a bounded canvas with a tall host at pixel ratio %s", async (ratio) => {
+  vi.stubGlobal("devicePixelRatio", ratio)
+  vi.spyOn(Math, "random").mockReturnValue(0.5)
+  const arc = vi.spyOn(CanvasRenderingContext2D.prototype, "arc")
+  const scroller = document.createElement("div")
+  scroller.style.cssText = "width: 300px; height: 200px; overflow: auto"
+  const host = document.createElement("div")
+  host.style.cssText = "position: relative; height: 1000000px"
+  scroller.append(host)
+  document.body.append(scroller)
+  const animation = snow(host, { paused: true })
+
+  try {
+    const canvas = host.querySelector("canvas")
+    const measure = host.querySelector("div")
+
+    if (canvas === null || measure === null) {
+      throw new Error("Expected a drawing canvas and a measuring div.")
+    }
+
+    expect(host.querySelectorAll("canvas")).toHaveLength(1)
+    expect(measure.getBoundingClientRect().height).toBe(1_000_000)
+    expect(measure.getAttribute("aria-hidden")).toBe("true")
+    expect(canvas.height).toBeLessThanOrEqual(4096)
+    expect(canvas.getBoundingClientRect().height).toBeLessThan(window.innerHeight + 2048)
+
+    const screenTop = canvas.getBoundingClientRect().top
+    scroller.scrollTop = 64
+    expect(canvas.getBoundingClientRect().top).toBeCloseTo(screenTop - 64)
+    expect(canvas.offsetTop).toBe(0)
+
+    const firstFlakeY = arc.mock.calls[0]?.[1]
+    arc.mockClear()
+    scroller.scrollTop = 1100
+    await expect.poll(() => canvas.offsetTop).toBeGreaterThan(0)
+    expect(arc.mock.calls.some(([, y]) => y + canvas.offsetTop === firstFlakeY)).toBe(true)
+
+    scroller.scrollTop = 820_000
+    await expect.poll(() => canvas.offsetTop).toBeGreaterThan(800_000)
+    expect(canvas.getBoundingClientRect().top).toBeLessThan(scroller.getBoundingClientRect().top)
+    expect(canvas.getBoundingClientRect().bottom).toBeGreaterThan(
+      scroller.getBoundingClientRect().bottom,
+    )
+    expect(scroller.scrollHeight).toBe(1_000_000)
+
+    host.style.height = "200px"
+    await expect.poll(() => measure.isConnected).toBe(false)
+    expect(host.firstElementChild).toBe(canvas)
+    expect(canvas.height).toBe(Math.round(200 * devicePixelRatio))
+    expect(canvas.offsetTop).toBe(0)
+
+    host.style.height = "1000000px"
+    await expect
+      .poll(() => host.querySelector("div")?.getBoundingClientRect().height)
+      .toBe(1_000_000)
+    expect(host.querySelector("canvas")).toBe(canvas)
+    expect(canvas.height).toBeLessThanOrEqual(4096)
+  } finally {
+    animation.dispose()
+  }
+
+  expect(host.children).toHaveLength(0)
+})
+
+test.each([false, true])("draws a tall host moved into view while paused=%s", async (paused) => {
+  const wrapper = document.createElement("div")
+  wrapper.style.cssText = "position: relative; width: 300px; height: 200px; overflow: clip"
+  const host = document.createElement("div")
+  host.style.cssText = "position: relative; top: 5000px; height: 100000px"
+  wrapper.append(host)
+  document.body.append(wrapper)
+  const animation = snow(host, { paused })
+  const bitmap = host.querySelector<HTMLCanvasElement>("canvas:last-child")
+
+  try {
+    await settle()
+    expect(bitmap?.height).toBe(0)
+
+    host.style.top = "0"
+    await expect.poll(() => bitmap?.height).toBeGreaterThan(0)
+    expect(wrapper.scrollTop).toBe(0)
+  } finally {
+    animation.dispose()
+  }
+})
+
+test.each(["slot", "iframe"])(
+  "refreshes a paused canvas on shadow scroller events via %s",
+  async (placement) => {
+    const frame = document.createElement("iframe")
+
+    if (placement === "iframe") {
+      document.body.append(frame)
+    }
+
+    const owner = frame.contentDocument ?? document
+    const component = owner.createElement("div")
+    const scroller = owner.createElement("div")
+    const host = owner.createElement("div")
+    scroller.style.cssText = "width: 200px; height: 100px; overflow: auto"
+    host.style.cssText = "position: relative; height: 100000px"
+    owner.body.append(component)
+    component.attachShadow({ mode: "open" }).append(scroller)
+
+    if (placement === "slot") {
+      component.append(host)
+      scroller.append(owner.createElement("slot"))
+    } else {
+      scroller.append(host)
+    }
+
+    const animation = snow(host, { paused: true })
+
+    try {
+      await settle()
+      const bitmap = host.querySelector<HTMLCanvasElement>("canvas:last-child")
+      expect(bitmap?.height).toBeGreaterThan(0)
+      expect(bitmap?.offsetTop).toBe(0)
+
+      // The old bitmap still intersects the viewport, so visibility alone won't trigger a redraw.
+      scroller.scrollTop = 1100
+      await expect.poll(() => bitmap?.offsetTop).toBeGreaterThan(0)
+    } finally {
+      animation.dispose()
+    }
+  },
+)
+
 test("removes its canvas when initial sizing fails", () => {
   const container = document.createElement("div")
   container.style.cssText = "width: 200px; height: 100px"
